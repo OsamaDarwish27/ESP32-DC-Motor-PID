@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>التقرير الهندسي الشامل — نظام التحكم PID في سرعة موتور DC بـ ESP32</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-2: #0d1424;
+    --surface: rgba(17, 25, 43, 0.9);
+    --surface-solid: #11192b;
+    --surface-hover: rgba(30, 41, 59, 0.85);
+    --border: rgba(56, 189, 248, 0.18);
+    --border-strong: rgba(34, 211, 238, 0.45);
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --cyan: #22d3ee;
+    --blue: #38bdf8;
+    --purple: #a855f7;
+    --emerald: #10b981;
+    --amber: #f59e0b;
+    --rose: #fb7185;
+    --code-bg: #0b1120;
+    --shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.55);
+  }
+
+  :root[data-theme="light"] {
+    --bg: #f1f5f9;
+    --bg-2: #e2e8f0;
+    --surface: #ffffff;
+    --surface-solid: #ffffff;
+    --surface-hover: #f8fafc;
+    --border: rgba(15, 23, 42, 0.12);
+    --border-strong: rgba(2, 132, 199, 0.4);
+    --text: #0f172a;
+    --text-muted: #475569;
+    --cyan: #0284c7;
+    --blue: #0369a1;
+    --purple: #7c3aed;
+    --emerald: #059669;
+    --amber: #d97706;
+    --rose: #e11d48;
+    --code-bg: #f0f9ff;
+    --shadow: 0 10px 25px -6px rgba(15, 23, 42, 0.08);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; scroll-padding-top: 78px; }
+
+  body {
+    font-family: 'Segoe UI', Tahoma, 'Noto Sans Arabic', system-ui, sans-serif;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(circle at 10% 8%, rgba(34, 211, 238, 0.12), transparent 36%),
+      radial-gradient(circle at 90% 18%, rgba(168, 85, 247, 0.11), transparent 40%);
+    background-attachment: fixed;
+    color: var(--text);
+    line-height: 1.75;
+    padding-bottom: 50px;
+  }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 800;
+    font-size: 15px;
+    direction: ltr;
+    white-space: nowrap;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 12px var(--emerald);
+  }
+  .nav-links {
+    display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
+  .nav-links a {
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 8px;
+    white-space: nowrap;
+    transition: all 0.2s;
+  }
+  .nav-links a:hover, .nav-links a.active {
+    color: var(--cyan);
+    background: rgba(34, 211, 238, 0.12);
+  }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-solid);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .theme-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+
+  main {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 24px 18px 0;
+  }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, rgba(17, 25, 43, 0.95), rgba(13, 20, 36, 0.96));
+    border: 1px solid var(--border-strong);
+    border-radius: 20px;
+    padding: 30px 26px;
+    margin-bottom: 24px;
+    box-shadow: 0 0 35px rgba(34, 211, 238, 0.12);
+  }
+  :root[data-theme="light"] .hero {
+    background: linear-gradient(135deg, #e0f2fe, #eef2ff);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: rgba(16, 185, 129, 0.15);
+    color: var(--emerald);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    padding: 4px 13px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 700; margin-bottom: 12px;
+  }
+  .hero h1 {
+    font-size: clamp(22px, 3.2vw, 31px);
+    font-weight: 800; line-height: 1.4; margin-bottom: 10px;
+  }
+  .hero h1 span { color: var(--cyan); }
+  .hero p { color: var(--text-muted); font-size: 15px; max-width: 920px; margin-bottom: 18px; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 13px 16px;
+  }
+  .kpi .lbl { font-size: 12px; color: var(--text-muted); }
+  .kpi .val { font-size: 19px; font-weight: 800; color: var(--cyan); direction: ltr; text-align: right; font-family: Consolas, monospace; }
+  .kpi .sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+
+  /* Sections */
+  section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 24px 22px;
+    margin-bottom: 22px;
+    box-shadow: var(--shadow);
+  }
+  .sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 10px;
+    padding-bottom: 12px; margin-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sec-title {
+    display: flex; align-items: center; gap: 11px;
+    font-size: 19px; font-weight: 800;
+  }
+  .sec-num {
+    width: 32px; height: 32px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--cyan), var(--purple));
+    color: #fff; display: grid; place-items: center;
+    font-size: 14px; font-weight: 800;
+  }
+  .pill {
+    font-size: 11.5px; font-weight: 700;
+    padding: 3px 10px; border-radius: 8px;
+    background: rgba(34, 211, 238, 0.12); color: var(--cyan);
+    border: 1px solid rgba(34, 211, 238, 0.25); direction: ltr;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+
+  .card {
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+  }
+  :root[data-theme="light"] .card { background: #f8fafc; }
+  .card h3 { font-size: 15.5px; font-weight: 800; color: var(--cyan); margin-bottom: 10px; }
+  .card.emerald { border-right: 4px solid var(--emerald); }
+  .card.emerald h3 { color: var(--emerald); }
+  .card.amber { border-right: 4px solid var(--amber); }
+  .card.amber h3 { color: var(--amber); }
+  .card.purple { border-right: 4px solid var(--purple); }
+  .card.purple h3 { color: var(--purple); }
+  .card.rose { border-right: 4px solid var(--rose); }
+  .card.rose h3 { color: var(--rose); }
+
+  ul, ol { padding-right: 20px; }
+  li { margin-bottom: 7px; font-size: 14.5px; }
+
+  code, .ltr {
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    direction: ltr; unicode-bidi: isolate; display: inline-block;
+    background: var(--code-bg); color: var(--cyan);
+    border: 1px solid var(--border);
+    padding: 1px 7px; border-radius: 6px;
+    font-size: 12.5px; font-weight: 700;
+  }
+  .copyable { cursor: pointer; transition: 0.15s; }
+  .copyable:hover { background: rgba(34, 211, 238, 0.18); transform: scale(1.03); }
+
+  /* Math Box */
+  .math-box {
+    background: var(--code-bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin: 12px 0;
+    direction: ltr;
+    text-align: center;
+    font-family: 'Cambria Math', 'JetBrains Mono', Consolas, monospace;
+    font-size: 16px;
+    color: var(--cyan);
+    overflow-x: auto;
+  }
+  .math-box .note {
+    display: block; margin-top: 6px;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    font-size: 12.5px; color: var(--text-muted); direction: rtl;
+  }
+
+  /* Power Diagram */
+  .pwr-source {
+    background: linear-gradient(135deg, #0284c7, #6d28d9);
+    color: #fff; border-radius: 14px; padding: 16px;
+    text-align: center; margin-bottom: 10px;
+  }
+  .pwr-source h3 { font-size: 18px; margin-bottom: 3px; }
+  .pwr-arrows {
+    display: flex; justify-content: space-around;
+    color: var(--cyan); font-weight: 800; font-size: 18px; margin: 6px 0;
+  }
+  .volt-big {
+    font-family: Consolas, monospace; font-size: 26px; font-weight: 800;
+    color: var(--cyan); direction: ltr; margin: 4px 0 6px;
+  }
+  .gnd-bar {
+    margin-top: 14px; padding: 11px 16px;
+    border-radius: 12px; text-align: center;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px dashed var(--emerald);
+    font-size: 13.5px; font-weight: 700;
+  }
+
+  /* Flow Steps */
+  .flow-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;
+    margin-top: 14px;
+  }
+  .flow-step {
+    background: var(--bg-2); border: 1px solid var(--border);
+    border-top: 3px solid var(--cyan);
+    border-radius: 12px; padding: 14px;
+  }
+  :root[data-theme="light"] .flow-step { background: #f8fafc; }
+  .flow-step .step-n {
+    font-weight: 800; color: var(--cyan); font-size: 13px; margin-bottom: 4px;
+  }
+
+  /* Tables */
+  .search-bar {
+    display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; align-items: center;
+  }
+  .search-input {
+    flex: 1; min-width: 220px;
+    background: var(--bg-2); border: 1px solid var(--border);
+    color: var(--text); font-family: inherit; font-size: 14px;
+    padding: 9px 14px; border-radius: 10px;
+  }
+  .search-input:focus { outline: none; border-color: var(--cyan); }
+  .filter-btn {
+    border: 1px solid var(--border); background: var(--bg-2);
+    color: var(--text-muted); font-family: inherit;
+    font-size: 12.5px; font-weight: 700; padding: 7px 12px;
+    border-radius: 9px; cursor: pointer;
+  }
+  .filter-btn.active, .filter-btn:hover {
+    background: var(--cyan); color: #070b14; border-color: var(--cyan);
+  }
+  .table-wrap {
+    overflow-x: auto; border-radius: 14px; border: 1px solid var(--border);
+  }
+  table { width: 100%; border-collapse: collapse; min-width: 560px; font-size: 13.8px; }
+  th {
+    background: rgba(34, 211, 238, 0.12); color: var(--cyan);
+    padding: 12px 14px; text-align: right; font-weight: 800;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  td {
+    padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: middle;
+  }
+  tr.group-row td {
+    background: rgba(168, 85, 247, 0.12); color: var(--purple);
+    font-weight: 800; font-size: 13px; padding: 8px 14px;
+  }
+  tr.data-row:hover td { background: var(--surface-hover); }
+  .wire-dot {
+    display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+    margin-inline-start: 6px; vertical-align: -2px;
+    border: 1px solid rgba(148,163,184,0.6);
+  }
+
+  /* KV */
+  .kv {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 7px 0; border-bottom: 1px dashed var(--border); font-size: 13.8px;
+  }
+  .kv:last-child { border-bottom: none; }
+  .kv span { color: var(--text-muted); }
+
+  /* Keypad */
+  .keys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 11px; }
+  .key-card {
+    display: flex; align-items: flex-start; gap: 11px;
+    background: var(--bg-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px;
+  }
+  :root[data-theme="light"] .key-card { background: #f8fafc; }
+  kbd {
+    flex: none; min-width: 44px; height: 36px; padding: 0 8px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #0284c7, #7c3aed);
+    color: #fff; font-family: Consolas, monospace; font-weight: 800;
+    display: grid; place-items: center; direction: ltr; font-size: 13px;
+  }
+
+  /* LCD Mockup */
+  .lcd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+  .lcd-screen {
+    background: #0d2b1d;
+    border: 4px solid #1e293b;
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    color: #6ee7b7;
+    text-shadow: 0 0 8px rgba(110, 231, 183, 0.45);
+    direction: ltr;
+    white-space: pre;
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-x: auto;
+  }
+
+  /* Callout */
+  .callout {
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-right: 4px solid var(--amber);
+    border-radius: 12px;
+    padding: 13px 16px;
+    font-size: 13.8px;
+    margin-top: 12px;
+  }
+
+  /* Code block */
+  .code-actions {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px; flex-wrap: wrap; gap: 8px;
+  }
+  .btn-action {
+    background: var(--cyan); color: #070b14;
+    border: none; border-radius: 9px; padding: 7px 14px;
+    font-family: inherit; font-size: 13px; font-weight: 800; cursor: pointer;
+  }
+  .btn-action.secondary {
+    background: var(--bg-2); color: var(--text); border: 1px solid var(--border);
+  }
+  pre.code-view {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    overflow-x: auto;
+    direction: ltr;
+    text-align: left;
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-size: 12.3px;
+    line-height: 1.55;
+    color: #e2e8f0;
+    max-height: 520px;
+  }
+  :root[data-theme="light"] pre.code-view { color: #0f172a; }
+
+  footer {
+    text-align: center; color: var(--text-muted); font-size: 13px;
+    margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--border);
+  }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%;
+    transform: translate(-50%, 16px);
+    background: var(--surface-solid); color: var(--text);
+    border: 1px solid var(--cyan);
+    padding: 8px 18px; border-radius: 10px;
+    font-size: 13px; font-weight: 700;
+    opacity: 0; pointer-events: none; transition: 0.22s; z-index: 200;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media print {
+    .topbar, .search-bar, .code-actions, .toast { display: none !important; }
+    body { background: #fff !important; color: #000 !important; }
+    section, .hero, .card { box-shadow: none !important; break-inside: avoid; border-color: #bbb !important; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>ESP32 DC Motor PID Report</span>
+    </div>
+    <nav class="nav-links" id="nav">
+      <a href="#overview">نظرة عامة</a>
+      <a href="#power">الباور</a>
+      <a href="#wiring">التوصيلات</a>
+      <a href="#equations">المعادلات</a>
+      <a href="#pid">الـ PID</a>
+      <a href="#ui">الشاشة والكيباد</a>
+      <a href="#compare">المقارنة</a>
+      <a href="#code">الكود الكامل</a>
+    </nav>
+    <button class="theme-btn" id="themeToggle" type="button">☀️ فاتح</button>
+  </div>
+</header>
+
+<main>
+  <!-- HERO -->
+  <div class="hero" id="overview">
+    <div class="badge">● المرجع النهائي الموحّد · مبني على الكود الفعلي motor_pid_clean.ino</div>
+    <h1>نظام التحكم المغلق في سرعة موتور DC <span>(PID + ESP32)</span></h1>
+    <p>
+      توثيق هندسي متكامل يجمع كل تفاصيل المشروع في ملف واحد يعمل بدون إنترنت: توزيع القدرة (البطارية + BMS + المحولات)، جدول التوصيلات الكامل، اشتقاق معادلات الإنكودر والـ PPR وحل مشكلة ثبات السرعة على 150 RPM، تفاصيل خوارزمية PID مع الـ Ramp والـ Anti-Windup، وظائف الشاشة والكيباد وأوامر السيريال، بالإضافة إلى الكود الكامل النهائي.
+    </p>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="lbl">السرعة الأصلية / المحققة عملياً</div>
+        <div class="val">273 / 280 RPM</div>
+        <div class="sub">جهد الموتور بعد التعويض ≈ 11.8V</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">دقة الإنكودر (PPR Shaft)</div>
+        <div class="val">468.6</div>
+        <div class="sub">11 × 21.3 × 2 (وضع CHANGE)</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">تردد ودقة الـ PWM</div>
+        <div class="val">5 kHz / 12-bit</div>
+        <div class="sub">4095 خطوة (مع تحويل داخلي 0–255)</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">زمن حلقة التحكم</div>
+        <div class="val">100 ms</div>
+        <div class="sub">مع فلتر تنعيم α = 0.5 وفلتر 30 µs</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. POWER -->
+  <section id="power">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">1</span> توزيع الباور والتغذية (Power Distribution)</div>
+      <span class="pill">Battery + BMS + 3 Converters</span>
+    </div>
+
+    <div class="pwr-source">
+      <h3>بطارية خارجية 12.6V + دائرة حماية BMS</h3>
+      <p>مصدر الطاقة الرئيسي لجميع أجزاء النظام لمنع سحب تيار عالٍ من الـ ESP32 أو هبوط الجهد عند التحميل</p>
+    </div>
+    <div class="pwr-arrows" aria-hidden="true"><span>▼</span><span>▼</span><span>▼</span></div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>Buck Converter 1</h3>
+        <div class="volt-big">3.3V</div>
+        <ul>
+          <li>يغذي شاشة <strong>LCD 20×4 I2C</strong> لحمايتها من الجهد الزائد.</li>
+          <li>يغذي <strong>الإنكودر</strong> (السلك الأزرق <code>+3.3V</code> والأسود <code>GND</code>).</li>
+        </ul>
+      </div>
+      <div class="card purple">
+        <h3>Buck Converter 2</h3>
+        <div class="volt-big">5.0V</div>
+        <ul>
+          <li>مخصص فقط لتغذية بوردة <strong>ESP32</strong> عبر طرف <code>VIN / 5V</code> و<code>GND</code> بجهد ثابت.</li>
+        </ul>
+      </div>
+      <div class="card emerald">
+        <h3>Buck-Boost Converter</h3>
+        <div class="volt-big">~11.8V</div>
+        <ul>
+          <li>داخل على درايفر <strong>L298N</strong> (<code>+12V / VMS</code>) لتعويض هبوط الجهد (Voltage Drop) داخل ترانزستورات الدرايفر.</li>
+          <li>رفع جهد الموتور من <strong>~10V</strong> إلى <strong>11 وشوية</strong> (وحتى 12V عادي) فزادت كفاءة الموتور ووصل لـ <strong>273 RPM</strong>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="gnd-bar">
+      ⚡ <strong>الأرضي المشترك (Common GND):</strong> البطارية · المحولات الثلاثة · ESP32 · الشاشة · الإنكودر · L298N جميعها موصلة على نقطة GND واحدة لضمان استقرار الإشارات وقراءات الإنكودر.
+    </div>
+  </section>
+
+  <!-- 2. WIRING -->
+  <section id="wiring">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">2</span> جدول التوصيلات المعتمد (مطابق للكود)</div>
+      <span class="pill">Channel B · ENB / IN3 / IN4</span>
+    </div>
+
+    <div class="search-bar">
+      <input class="search-input" id="search" type="search" placeholder="ابحث في التوصيلات (مثال: GPIO 34، ENB، أصفر، I2C)...">
+      <button class="filter-btn active" data-filter="all" type="button">الكل</button>
+      <button class="filter-btn" data-filter="motor" type="button">الموتور والدرايفر</button>
+      <button class="filter-btn" data-filter="encoder" type="button">الإنكودر</button>
+      <button class="filter-btn" data-filter="lcd" type="button">الشاشة</button>
+      <button class="filter-btn" data-filter="keypad" type="button">الكيباد</button>
+    </div>
+
+    <div class="table-wrap">
+      <table id="wiringTable">
+        <thead>
+          <tr>
+            <th>طرف المكوّن</th>
+            <th>يوصل بـ</th>
+            <th>الوظيفة والملاحظات الفنية</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="group-row" data-cat="motor"><td colspan="3">موتور DC ودرايفر L298N (Channel B)</td></tr>
+          <tr class="data-row" data-cat="motor"><td>سلك الموتور الأحمر <span class="wire-dot" style="background:#ef4444"></span></td><td><code>OUT3</code></td><td>طرف تغذية الموتور الأول من الدرايفر</td></tr>
+          <tr class="data-row" data-cat="motor"><td>سلك الموتور الأبيض <span class="wire-dot" style="background:#ffffff"></span></td><td><code>OUT4</code></td><td>طرف تغذية الموتور الثاني من الدرايفر</td></tr>
+          <tr class="data-row" data-cat="motor"><td><code>ENB</code></td><td><code class="copyable">GPIO 4</code></td><td>إشارة PWM للتحكم في السرعة (5 kHz / 12-bit)</td></tr>
+          <tr class="data-row" data-cat="motor"><td><code>IN3</code></td><td><code class="copyable">GPIO 17</code></td><td>التحكم في الاتجاه (HIGH للأمام، LOW للخلف)</td></tr>
+          <tr class="data-row" data-cat="motor"><td><code>IN4</code></td><td><code class="copyable">GPIO 16</code></td><td>التحكم في الاتجاه (LOW للأمام، HIGH للخلف)</td></tr>
+
+          <tr class="group-row" data-cat="encoder"><td colspan="3">الإنكودر (Encoder) — 468.6 PPR</td></tr>
+          <tr class="data-row" data-cat="encoder"><td>سلك أصفر (Channel A) <span class="wire-dot" style="background:#eab308"></span></td><td><code class="copyable">GPIO 34</code></td><td>دخل فقط (<code>ENC_A</code>) + مكثف سيراميك 0.1µF إلى GND، يقرأ عبر Interrupt <code>CHANGE</code></td></tr>
+          <tr class="data-row" data-cat="encoder"><td>سلك أخضر (Channel B) <span class="wire-dot" style="background:#22c55e"></span></td><td><code class="copyable">GPIO 35</code></td><td>متوصل في الهاردوير كقناة ثانية (الكود الحالي يكتفي بـ <code>ENC_A</code> لأن الاتجاه يُحدد من الدرايفر)</td></tr>
+          <tr class="data-row" data-cat="encoder"><td>سلك أزرق (+) <span class="wire-dot" style="background:#3b82f6"></span></td><td><code>3.3V</code></td><td>تغذية من Buck Converter 1</td></tr>
+          <tr class="data-row" data-cat="encoder"><td>سلك أسود (-) <span class="wire-dot" style="background:#0f172a"></span></td><td><code>GND</code></td><td>الأرضي المشترك (Common GND)</td></tr>
+
+          <tr class="group-row" data-cat="lcd"><td colspan="3">شاشة LCD 20×4 I2C</td></tr>
+          <tr class="data-row" data-cat="lcd"><td><code>SDA</code></td><td><code class="copyable">GPIO 21</code></td><td>خط بيانات I2C (العنوان التلقائي <code>0x27</code> أو <code>0x3F</code>)</td></tr>
+          <tr class="data-row" data-cat="lcd"><td><code>SCL</code></td><td><code class="copyable">GPIO 22</code></td><td>خط تزامن I2C بتردد <code>100 kHz</code></td></tr>
+          <tr class="data-row" data-cat="lcd"><td><code>VCC / GND</code></td><td><code>Buck 1 (3.3V)</code></td><td>تغذية مستقلة لحماية الشاشة</td></tr>
+
+          <tr class="group-row" data-cat="keypad"><td colspan="3">الكيباد 4×4 (Row & Column Matrix)</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Row 1 (1 2 3 A)</td><td><code class="copyable">GPIO 13</code></td><td>الصف الأول</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Row 2 (4 5 6 B)</td><td><code class="copyable">GPIO 14</code></td><td>الصف الثاني</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Row 3 (7 8 9 C)</td><td><code class="copyable">GPIO 27</code></td><td>الصف الثالث</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Row 4 (* 0 # D)</td><td><code class="copyable">GPIO 26</code></td><td>الصف الرابع</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Col 1 (1 4 7 *)</td><td><code class="copyable">GPIO 25</code></td><td>العمود الأول</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Col 2 (2 5 8 0)</td><td><code class="copyable">GPIO 32</code></td><td>العمود الثاني</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Col 3 (3 6 9 #)</td><td><code class="copyable">GPIO 33</code></td><td>العمود الثالث</td></tr>
+          <tr class="data-row" data-cat="keypad"><td>Col 4 (A B C D)</td><td><code class="copyable">GPIO 23</code></td><td>العمود الرابع</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3. EQUATIONS -->
+  <section id="equations">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">3</span> المعادلات الرياضية للإنكودر وحل مشكلة ثبات السرعة عند 150 RPM</div>
+      <span class="pill">PPR · RPM · Closed-Loop</span>
+    </div>
+
+    <div class="callout" style="margin-top:0; margin-bottom:16px;">
+      <strong>المشكلة السابقة:</strong> في البداية كانت السرعة ثابتة عند <strong>150 RPM</strong> رغم إن إشارة الـ <code>PWM</code> بتوصل لأقصى قيمة (<strong>255</strong>) ومهما نعلي السرعة المطلوبة ما كانتش بتعلى. بعد ضبط معادلة حساب النبضات لكل لفة (<code>PPR_shaft</code>) وتعويض هبوط الجهد بالـ Buck-Boost، القراءة والـ Feedback اتظبطوا وبقى فيه تحكم فعلي دقيق لحد <strong>273 RPM</strong>.
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>1) حساب عدد النبضات لكل لفة (PULSES_PER_REV)</h3>
+        <p style="font-size:14px; color:var(--text-muted);">لأن الإنكودر مربوط بعمود الموتور قبل صندوق التروس، والكود بيقرأ قناة واحدة (<code>ENC_A</code>) بوضع <code>CHANGE</code> (حافتين Rising وFalling لكل نبضة):</p>
+        <div class="math-box">
+          PPR<sub>shaft</sub> = PPR<sub>motor</sub> × Gear Ratio × Multiplier
+          <br>
+          PPR<sub>shaft</sub> = 11 × 21.3 × 2 = 468.6 pulses/rev
+          <span class="note">مطابق لقيمة الثابت في الكود: <code>PULSES_PER_REV = 468.6</code></span>
+        </div>
+      </div>
+
+      <div class="card emerald">
+        <h3>2) معادلة حساب السرعة (RPM) من عدد النبضات</h3>
+        <p style="font-size:14px; color:var(--text-muted);">كل فترة قياس <code>Δt = 0.1 s</code>، يحسب الكود السرعة من عدد النبضات الجديدة <code>ΔPulses</code>:</p>
+        <div class="math-box">
+          RPM = (ΔPulses / Δt) × (60 / PPR<sub>shaft</sub>)
+          <br>
+          RPM = (191.4 / 0.1) × (60 / 468.6) ≈ 245 RPM
+          <span class="note">تم تصحيح رقم المقام من الورق (486.6 ← 468.6) لتطابق الكود والحساب الصحيح</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card purple" style="margin-top:14px;">
+      <h3>3) الحساب العكسي (كم نبضة مطلوبة عند 245 RPM؟)</h3>
+      <div class="math-box">
+        245 / 60 = 4.0833 rev/s  →  4.0833 × 468.6 ≈ 1913.45 pulses/s  →  1913.45 × 0.1 ≈ 191.35 pulses per 0.1s
+        <span class="note">لاحظ أن <code>ΔPulses</code> تتغير ديناميكياً في كل دورة قياس مع تغيّر سرعة الموتور</span>
+      </div>
+    </div>
+
+    <div class="flow-grid">
+      <div class="flow-step"><div class="step-n">الخطوة 1 · إدخال السرعة</div>تدخل السرعة المطلوبة (<code>targetRPM</code>) فيحوّلها الكود لهدف نبضات/سرعة خلال <code>Δt = 0.1s</code>.</div>
+      <div class="flow-step"><div class="step-n">الخطوة 2 · قياس الواقع</div>الإنكودر يجمع النبضات الفعلية (<code>winPulses</code>) ويقارن السرعة الفعلية بالمطلوبة.</div>
+      <div class="flow-step"><div class="step-n">الخطوة 3 · تعديل الـ PWM</div>إذا كانت أقل من المطلوب يرفع الـ <code>PWM</code>، وإذا كانت أعلى يقلّلها عبر معادلة الـ PID.</div>
+      <div class="flow-step"><div class="step-n">الخطوة 4 · حركة الموتور</div>تغيّر الـ <code>PWM</code> يغيّر سرعة الموتور فتتغير نبضات الإنكودر في الدورة التالية، وهكذا.</div>
+    </div>
+  </section>
+
+  <!-- 4. PID & CONTROL -->
+  <section id="pid">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">4</span> خوارزمية التحكم (PID + Ramp + Anti-Windup)</div>
+      <span class="pill">motor_pid_clean.ino</span>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>المعاملات الافتراضية في الكود</h3>
+        <div class="kv"><span>Kp (التناسبي)</span><code>0.4</code></div>
+        <div class="kv"><span>Ki (التكاملي)</span><code>3.0</code></div>
+        <div class="kv"><span>Kd (التفاضلي)</span><code>0.0</code></div>
+        <div class="kv"><span>RAMP_RPM_PER_SEC</span><code>100.0 RPM/s</code></div>
+        <div class="kv"><span>MIN_PWM</span><code>45.0 / 255</code></div>
+        <div class="kv"><span>OUT_MAX</span><code>255.0 / 255</code></div>
+      </div>
+
+      <div class="card emerald">
+        <h3>الفلترة وحساب السرعة</h3>
+        <div class="kv"><span>CTRL_PERIOD_US</span><code>100,000 µs (100 ms)</code></div>
+        <div class="kv"><span>MIN_EDGE_US (Debounce)</span><code>30 µs</code></div>
+        <div class="kv"><span>RPM_ALPHA (EMA Filter)</span><code>0.5</code></div>
+        <div class="kv"><span>Zero-speed Cutoff</span><code>&lt; 0.3 RPM → 0</code></div>
+        <div class="kv"><span>PWM Resolution</span><code>12-bit (0–4095)</code></div>
+        <div class="kv"><span>PWM Frequency</span><code>5000 Hz</code></div>
+      </div>
+
+      <div class="card amber">
+        <h3>آليات الحماية والاستقرار</h3>
+        <ul>
+          <li><strong>Ramp Limiter:</strong> يرفع <code>rampTarget</code> تدريجياً بمعدل <code>100 RPM/s</code> لتقليل الـ Overshoot.</li>
+          <li><strong>Conditional Anti-Windup:</strong> يوقف تراكم الحد <code>I</code> لو الخرج وصل للتشبع (<code>MIN_PWM</code> أو <code>OUT_MAX</code>).</li>
+          <li><strong>Derivative on Measurement:</strong> يحسب <code>D = -Kd × dRPM/dt</code> لمنع الـ Derivative Kick.</li>
+          <li><strong>حماية عكس الاتجاه:</strong> فصل الموتور وانتظار <strong>2 ثانية</strong> قبل عكس القطبية.</li>
+          <li><strong>كشف التشبع (<code>MAX!</code>):</strong> يظهر تحذير على الشاشة لو الخرج عند الحد الأقصى والخطأ أكبر من <code>10 RPM</code> لمدة 10 دورات (1 ثانية).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. UI: LCD + KEYPAD + SERIAL -->
+  <section id="ui">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">5</span> واجهة المستخدم (الشاشة + الكيباد + أوامر السيريال)</div>
+      <span class="pill">LCD Shadow Buffer · Preferences NVS</span>
+    </div>
+
+    <div class="lcd-grid" style="margin-bottom:16px;">
+      <div>
+        <div style="font-size:13px; font-weight:700; margin-bottom:6px; color:var(--cyan);">الصفحة 0 — التشغيل والمراقبة الرئيسية</div>
+        <div class="lcd-screen">St:RUN   Dir:F      
+Target:200  Min: 35 
+PWM:185.4  Max:273  
+Actual: 199.8 RPM   </div>
+      </div>
+      <div>
+        <div style="font-size:13px; font-weight:700; margin-bottom:6px; color:var(--purple);">الصفحة 1 — ضبط PID المباشر (ضغطتين على A)</div>
+        <div class="lcd-screen">Error:  +0.20 RPM   
+&gt;Kp:0.40   Tgt:200  
+ Ki:3.00   Act:199.8
+ Kd:0.00   PWM:185  </div>
+      </div>
+    </div>
+
+    <div class="keys-grid" style="margin-bottom:16px;">
+      <div class="key-card"><kbd>0–9</kbd><div><strong>الصفحة 0:</strong> إدخال السرعة المطلوبة (حتى 3 أرقام).<br><strong>الصفحة 1:</strong> إدخال قيمة المعامل المختار.</div></div>
+      <div class="key-card"><kbd>A</kbd><div>ضغطة واحدة = تشغيل الموتور على السرعة.<br>ضغطتان خلال <code>400ms</code> = تبديل الصفحة 0/1.</div></div>
+      <div class="key-card"><kbd>B</kbd><div><strong>الصفحة 0:</strong> إيقاف فوري أو إلغاء المعايرة.<br><strong>الصفحة 1:</strong> حفظ قيمة <code>Kp</code> في الذاكرة الدائمة.</div></div>
+      <div class="key-card"><kbd>C</kbd><div><strong>الصفحة 0:</strong> معايرة تلقائية لأقل سرعة تشغيل (<code>Min RPM</code>).<br><strong>الصفحة 1:</strong> حفظ قيمة <code>Ki</code>.</div></div>
+      <div class="key-card"><kbd>D</kbd><div><strong>الصفحة 0:</strong> معايرة تلقائية لأقصى سرعة (<code>Max RPM</code>) بين 3–4 ثوانٍ.<br><strong>الصفحة 1:</strong> حفظ قيمة <code>Kd</code>.</div></div>
+      <div class="key-card"><kbd>* / #</kbd><div><strong>الصفحة 0:</strong> <code>#</code> للأمام (F)، <code>*</code> للخلف (B) مع انتظار أمان 2s.<br><strong>الصفحة 1:</strong> <code>*</code> للتنقل، <code>#</code> للنقطة العشرية.</div></div>
+    </div>
+
+    <div class="card">
+      <h3>أوامر الـ Serial Monitor (Baud Rate: 115200)</h3>
+      <p style="font-size:13.8px; color:var(--text-muted); margin-bottom:8px;">يمكن تعديل المعاملات وحفظها مباشرة في <code>Preferences</code> (NVS) بدون إعادة رفع الكود:</p>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <code class="copyable">kp=0.5</code>
+        <code class="copyable">ki=2.5</code>
+        <code class="copyable">kd=0.05</code>
+        <code class="copyable">ramp=120</code>
+        <code class="copyable">defaults</code>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. COMPARISON -->
+  <section id="compare">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">6</span> سجل التحديث: الفرق بين الداشبورد القديم والكود النهائي</div>
+      <span class="pill">Audit Trail</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>البند</th>
+            <th>الداشبورد القديم (ملغي)</th>
+            <th>الكود النهائي المعتمد (motor_pid_clean.ino)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>دقة الـ PWM</td><td>8-bit (0–255)</td><td><strong>12-bit (0–4095)</strong> مع تحويل داخلي من 0–255</td></tr>
+          <tr><td>المعاملات الافتراضية</td><td>Kp=0.40, Ki=0.85, Kd=0.25</td><td><strong>Kp=0.40, Ki=3.00, Kd=0.00</strong> (قابلة للتعديل والحفظ)</td></tr>
+          <tr><td>Feed-Forward</td><td>موجود (85% @ 275 RPM)</td><td><strong>غير موجود</strong> (<code>out = P + I + D</code>)</td></tr>
+          <tr><td>الـ Ramp &amp; MIN_PWM</td><td>80 RPM/s · MIN_PWM = 50</td><td><strong>100 RPM/s · MIN_PWM = 45.0</strong></td></tr>
+          <tr><td>اختبار 999+A</td><td>مذكور في الداشبورد</td><td><strong>غير موجود</strong> في الكود النهائي</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 7. FULL CODE -->
+  <section id="code">
+    <div class="sec-head">
+      <div class="sec-title"><span class="sec-num">7</span> الكود الكامل النهائي (motor_pid_clean.ino)</div>
+      <span class="pill">ESP32 · Arduino IDE</span>
+    </div>
+    <div class="code-actions">
+      <span style="font-size:13px; color:var(--text-muted);">اضغط نسخ لاستخدام الكود مباشرة في Arduino IDE</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-action" id="copyCodeBtn" type="button">نسخ الكود</button>
+        <button class="btn-action secondary" id="toggleCodeBtn" type="button">إخفاء / إظهار</button>
+      </div>
+    </div>
+    <pre class="code-view" id="fullCode">#include &lt;Wire.h&gt;
+#include &lt;LiquidCrystal_I2C.h&gt;
+#include &lt;Keypad.h&gt;
+#include &lt;Preferences.h&gt;
+
+LiquidCrystal_I2C *lcd = nullptr;
+
+char lcdShadow[4][21];
+
+void lcdClear() {
+  lcd-&gt;clear();
+  for (int r = 0; r &lt; 4; r++) {
+    for (int c = 0; c &lt; 20; c++) lcdShadow[r][c] = ' ';
+    lcdShadow[r][20] = 0;
+  }
+}
+
+const int ENB = 4;
+const int IN3 = 17;
+const int IN4 = 16;
+
+const int   PWM_FREQ  = 5000;
+const int   PWM_RES   = 12;
+const float PWM_STEPS = 4095.0;
+
+const float OUT_MAX = 255.0;
+const float MIN_PWM = 45.0;
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) &amp;&amp; (ESP_ARDUINO_VERSION_MAJOR &gt;= 3)
+  #define PWM_ATTACH()    ledcAttach(ENB, PWM_FREQ, PWM_RES)
+  #define PWM_WRITE(duty) ledcWrite(ENB, duty)
+#else
+  #define PWM_ATTACH()    do { ledcSetup(0, PWM_FREQ, PWM_RES); ledcAttachPin(ENB, 0); } while (0)
+  #define PWM_WRITE(duty) ledcWrite(0, duty)
+#endif
+
+const int ENC_A = 34;
+const float PULSES_PER_REV = 468.6;
+const uint32_t MIN_EDGE_US = 30;
+
+volatile uint32_t edgeCount  = 0;
+volatile uint32_t lastEdgeUs = 0;
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+
+void IRAM_ATTR isrA() {
+  uint32_t n = micros();
+  if (n - lastEdgeUs &gt;= MIN_EDGE_US) { edgeCount++; lastEdgeUs = n; }
+}
+
+float maxRPM = 0.0;
+bool  maxKnown = false;
+float minRPM = 0.0;
+bool  minKnown = false;
+
+float RAMP_RPM_PER_SEC = 100.0;
+
+const float DEF_KP = 0.4, DEF_KI = 3.0, DEF_KD = 0.0;
+float KP = DEF_KP;
+float KI = DEF_KI;
+float KD = DEF_KD;
+
+const float RPM_ALPHA = 0.5;
+const uint32_t CTRL_PERIOD_US = 100000UL;
+
+float currentRPM  = 0.0;
+float measuredRPM = 0.0;
+float prevRPM     = 0.0;
+float rampTarget  = 0.0;
+float integralTerm = 0.0;
+float currentPWM  = 0.0;
+int   satCounter  = 0;
+bool  saturated   = false;
+uint32_t lastCtrlUs = 0;
+
+uint32_t prevEdgeUs   = 0;
+bool     havePrevEdge = false;
+uint32_t winPulses    = 0;
+
+bool  calibrating = false;
+int   calMode = 0;
+unsigned long calStart = 0;
+float calSum = 0;
+int   calCount = 0;
+const unsigned long CAL_MEASURE_FROM_MS = 3000;
+const unsigned long CAL_TOTAL_MS = 4000;
+
+int   calPhase = 0;
+int   calPWM = 0;
+int   movingCount = 0;
+int   stoppedCount = 0;
+float minSeen = 9999.0;
+
+const byte ROWS = 4;
+const byte COLS = 4;
+char keys[ROWS][COLS] = {
+  {'1','2','3','A'},
+  {'4','5','6','B'},
+  {'7','8','9','C'},
+  {'*','0','#','D'}
+};
+byte rowPins[ROWS] = {13, 14, 27, 26};
+byte colPins[COLS] = {25, 32, 33, 23};
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+
+String inputString = "";
+
+int    kSel = 0;
+String kInput = "";
+float targetRPM = 0.0;
+bool motorRunning = false;
+bool motorDirection = true;
+bool isReversing = false;
+unsigned long reverseStartTime = 0;
+
+int displayPage = 0;
+bool aPending = false;
+unsigned long aPendingMs = 0;
+const unsigned long A_DOUBLE_WINDOW_MS = 400;
+
+unsigned long lastLcdTime = 0;
+unsigned long lastSerialTime = 0;
+int lcdRow = 0;
+String serialBuf = "";
+
+void setPWM(float out255) {
+  if (out255 &lt; 0) out255 = 0;
+  if (out255 &gt; OUT_MAX) out255 = OUT_MAX;
+  currentPWM = out255;
+  uint32_t duty = (uint32_t)(out255 * PWM_STEPS / OUT_MAX + 0.5f);
+  PWM_WRITE(duty);
+}
+
+void applyDirection() {
+  digitalWrite(IN3, motorDirection ? HIGH : LOW);
+  digitalWrite(IN4, motorDirection ? LOW : HIGH);
+}
+
+void resetPID() {
+  integralTerm = 0;
+  rampTarget = 0;
+  saturated = false;
+  satCounter = 0;
+}
+
+void motorOff() {
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  setPWM(0);
+  resetPID();
+}
+
+void drawLine(int row) {
+  char tmp[40];
+  char buf[40];
+
+  if (displayPage == 0) {
+    switch (row) {
+      case 0: {
+        const char* st = calibrating ? "CAL" : (motorRunning ? (isReversing ? "WAIT" : "RUN") : "STOP");
+        snprintf(tmp, sizeof(tmp), "St:%-4s  Dir:%c %-4s",
+                 st, motorDirection ? 'F' : 'B', saturated ? "MAX!" : "");
+        break;
+      }
+      case 1:
+        if (inputString.length() &gt; 0)
+          snprintf(tmp, sizeof(tmp), "Input : %s_", inputString.c_str());
+        else
+          snprintf(tmp, sizeof(tmp), "Target:%3d  Min:%3d", (int)targetRPM, (int)(minRPM + 0.5));
+        break;
+      case 2:
+        snprintf(tmp, sizeof(tmp), "PWM:%5.1f  Max:%3d", currentPWM, (int)maxRPM);
+        break;
+      default:
+        snprintf(tmp, sizeof(tmp), "Actual:%6.1f RPM", currentRPM);
+        break;
+    }
+  } else {
+    float errDisplay = (motorRunning &amp;&amp; !isReversing) ? (targetRPM - currentRPM) : 0.0;
+    switch (row) {
+      case 0:
+        snprintf(tmp, sizeof(tmp), "Error:%+7.2f RPM", errDisplay);
+        break;
+      case 1:
+      case 2:
+      default: {
+        int i = row - 1;
+        const char* nm[3] = {"Kp", "Ki", "Kd"};
+        float val[3] = {KP, KI, KD};
+        char vb[12];
+        if (kSel == i &amp;&amp; kInput.length() &gt; 0) snprintf(vb, sizeof(vb), "%s_", kInput.c_str());
+        else                                  snprintf(vb, sizeof(vb), "%.2f", val[i]);
+        char mk = (kSel == i) ? '&gt;' : ' ';
+        if (row == 1)      snprintf(tmp, sizeof(tmp), "%c%s:%-6s Tgt:%3d", mk, nm[i], vb, (int)targetRPM);
+        else if (row == 2) snprintf(tmp, sizeof(tmp), "%c%s:%-6s Act:%.1f", mk, nm[i], vb, currentRPM);
+        else               snprintf(tmp, sizeof(tmp), "%c%s:%-6s PWM:%3d", mk, nm[i], vb, (int)(currentPWM + 0.5f));
+        break;
+      }
+    }
+  }
+
+  snprintf(buf, sizeof(buf), "%-20.20s", tmp);
+
+  int first = -1, last = -1;
+  for (int c = 0; c &lt; 20; c++) {
+    if (buf[c] != lcdShadow[row][c]) {
+      if (first &lt; 0) first = c;
+      last = c;
+    }
+  }
+  if (first &lt; 0) return;
+
+  lcd-&gt;setCursor(first, row);
+  for (int c = first; c &lt;= last; c++) {
+    lcd-&gt;write((uint8_t)buf[c]);
+    lcdShadow[row][c] = buf[c];
+  }
+}
+
+void drawAll() {
+  for (int r = 0; r &lt; 4; r++) drawLine(r);
+}
+
+void startMinCalibration() {
+  if (isReversing) return;
+  motorRunning = false;
+  targetRPM = 0;
+  inputString = "";
+  resetPID();
+  calPhase = 1;
+  calPWM = 0;
+  movingCount = 0;
+  stoppedCount = 0;
+  minSeen = 9999.0;
+  calMode = 1;
+  calibrating = true;
+  displayPage = 0;
+}
+
+void startMaxCalibration() {
+  if (isReversing) return;
+  motorRunning = false;
+  targetRPM = 0;
+  inputString = "";
+  resetPID();
+  calSum = 0;
+  calCount = 0;
+  calStart = millis();
+  calMode = 2;
+  calibrating = true;
+  displayPage = 0;
+}
+
+void runControl(float dt) {
+  if (calibrating) {
+    applyDirection();
+
+    if (calMode == 1) {
+      if (calPhase == 1) {
+        calPWM += 2;
+        if (calPWM &gt; 255) calPWM = 255;
+        setPWM(calPWM);
+        if (currentRPM &gt; 3.0) movingCount++;
+        else movingCount = 0;
+        if (movingCount &gt;= 3 || calPWM &gt;= 255) {
+          calPhase = 2;
+          stoppedCount = 0;
+          minSeen = 9999.0;
+        }
+        return;
+      }
+
+      if (calPhase == 2) {
+        calPWM -= 1;
+        if (calPWM &lt; 0) calPWM = 0;
+        setPWM(calPWM);
+        if (winPulses &gt; 0) {
+          stoppedCount = 0;
+          if (currentRPM &gt;= 1.0 &amp;&amp; currentRPM &lt; minSeen) minSeen = currentRPM;
+        } else {
+          stoppedCount++;
+        }
+        if (stoppedCount &gt;= 4 || calPWM &lt;= 0) {
+          if (minSeen &lt; 9999.0) { minRPM = minSeen; minKnown = true; }
+          calibrating = false;
+          calMode = 0;
+          motorRunning = false;
+          targetRPM = 0;
+          motorOff();
+        }
+        return;
+      }
+    }
+
+    if (calMode == 2) {
+      setPWM(OUT_MAX);
+      unsigned long el = millis() - calStart;
+      if (el &gt;= CAL_MEASURE_FROM_MS) { calSum += currentRPM; calCount++; }
+      if (el &gt;= CAL_TOTAL_MS) {
+        calibrating = false;
+        calMode = 0;
+        if (calCount &gt; 0) {
+          float m = calSum / calCount;
+          if (m &gt; 20) { maxRPM = m; maxKnown = true; }
+        }
+        motorRunning = false;
+        targetRPM = 0;
+        motorOff();
+      }
+      return;
+    }
+    return;
+  }
+
+  if (motorRunning &amp;&amp; !isReversing &amp;&amp; targetRPM &gt; 0) {
+    float step = RAMP_RPM_PER_SEC * dt;
+    if (rampTarget &lt; targetRPM)      rampTarget = min(rampTarget + step, targetRPM);
+    else if (rampTarget &gt; targetRPM) rampTarget = max(rampTarget - step, targetRPM);
+
+    float err = rampTarget - currentRPM;
+    float P = KP * err;
+    float dRPM = (currentRPM - prevRPM) / dt;
+    float D = -KD * dRPM;
+
+    float iNew  = integralTerm + KI * err * dt;
+    float unsat = P + iNew + D;
+    bool blockHigh = (unsat &gt; OUT_MAX &amp;&amp; err &gt; 0);
+    bool blockLow  = (unsat &lt; MIN_PWM &amp;&amp; err &lt; 0);
+    if (!blockHigh &amp;&amp; !blockLow) integralTerm = iNew;
+    if (integralTerm &lt; 0) integralTerm = 0;
+    if (integralTerm &gt; OUT_MAX) integralTerm = OUT_MAX;
+
+    float out = P + integralTerm + D;
+    if (out &lt; MIN_PWM) out = MIN_PWM;
+    if (out &gt; OUT_MAX) out = OUT_MAX;
+    setPWM(out);
+
+    float realErr = targetRPM - currentRPM;
+    if (out &gt;= OUT_MAX - 0.5f &amp;&amp; realErr &gt; 10.0f) {
+      if (satCounter &lt; 100) satCounter++;
+    } else {
+      satCounter = 0;
+    }
+    saturated = (satCounter &gt;= 10);
+  } else {
+    setPWM(0);
+    resetPID();
+  }
+}
+
+void controlTick() {
+  uint32_t nowUs = micros();
+  uint32_t elapsed = nowUs - lastCtrlUs;
+  if (elapsed &lt; CTRL_PERIOD_US) return;
+  float dt = elapsed / 1000000.0f;
+  lastCtrlUs = nowUs;
+
+  uint32_t cnt, tLast;
+  portENTER_CRITICAL(&amp;mux);
+  cnt = edgeCount;
+  tLast = lastEdgeUs;
+  edgeCount = 0;
+  portEXIT_CRITICAL(&amp;mux);
+  winPulses = cnt;
+
+  float raw = measuredRPM;
+  if (cnt &gt; 0) {
+    if (havePrevEdge) {
+      uint32_t span = tLast - prevEdgeUs;
+      if (span &gt; 0) raw = ((float)cnt / PULSES_PER_REV) * 60000000.0f / (float)span;
+    }
+    prevEdgeUs = tLast;
+    havePrevEdge = true;
+  } else if (havePrevEdge) {
+    int32_t since = (int32_t)(micros() - prevEdgeUs);
+    if (since &lt; 1) since = 1;
+    float upper = 60000000.0f / (PULSES_PER_REV * (float)since);
+    if (upper &lt; 0.3f) { raw = 0; havePrevEdge = false; }
+    else if (upper &lt; raw) raw = upper;
+  } else {
+    raw = 0;
+  }
+  measuredRPM = raw;
+
+  currentRPM = RPM_ALPHA * raw + (1.0f - RPM_ALPHA) * currentRPM;
+  if (currentRPM &lt; 0.3f) currentRPM = 0;
+
+  runControl(dt);
+  prevRPM = currentRPM;
+}
+
+void startReverseWait() {
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  setPWM(0);
+  resetPID();
+  isReversing = true;
+  reverseStartTime = millis();
+}
+
+void executeNormalKeyA() {
+  if (inputString.length() &gt; 0) {
+    targetRPM = inputString.toFloat();
+    if (minKnown &amp;&amp; targetRPM &lt; minRPM) targetRPM = minRPM;
+    if (maxKnown &amp;&amp; targetRPM &gt; maxRPM) targetRPM = maxRPM;
+    if (targetRPM &lt; 0) targetRPM = 0;
+    inputString = "";
+  }
+  if (!motorRunning) {
+    integralTerm = 0;
+    rampTarget = currentRPM;
+  }
+  motorRunning = true;
+  if (!isReversing) applyDirection();
+}
+
+Preferences prefs;
+
+void loadK() {
+  prefs.begin("pid", true);
+  KP = prefs.getFloat("kp", KP);
+  KI = prefs.getFloat("ki", KI);
+  KD = prefs.getFloat("kd", KD);
+  prefs.end();
+}
+
+void storeK() {
+  prefs.begin("pid", false);
+  prefs.putFloat("kp", KP);
+  prefs.putFloat("ki", KI);
+  prefs.putFloat("kd", KD);
+  prefs.end();
+}
+
+void saveK(int which) {
+  if (kInput.length() &gt; 0 &amp;&amp; kInput != ".") {
+    float v = kInput.toFloat();
+    if (which == 0)      KP = constrain(v, 0.0f, 10.0f);
+    else if (which == 1) KI = constrain(v, 0.0f, 20.0f);
+    else                 KD = constrain(v, 0.0f, 2.0f);
+    storeK();
+  }
+  kInput = "";
+  kSel = (which + 1) % 3;
+}
+
+void handleKeyPage2(char key) {
+  if (key &gt;= '0' &amp;&amp; key &lt;= '9') {
+    if (kInput.length() &lt; 5) kInput += key;
+  }
+  else if (key == '#') {
+    if (kInput.indexOf('.') &lt; 0 &amp;&amp; kInput.length() &lt; 4) {
+      if (kInput.length() == 0) kInput = "0";
+      kInput += '.';
+    }
+  }
+  else if (key == '*') {
+    kSel = (kSel + 1) % 3;
+    kInput = "";
+  }
+  else if (key == 'B') saveK(0);
+  else if (key == 'C') saveK(1);
+  else if (key == 'D') saveK(2);
+  drawAll();
+}
+
+void togglePage() {
+  displayPage = (displayPage == 0) ? 1 : 0;
+  inputString = "";
+  kInput = "";
+  kSel = 0;
+  lcdClear();
+  drawAll();
+}
+
+void keypadEvent(KeypadEvent k) {
+  if (k != 'A' || calibrating) return;
+  if (keypad.getState() == PRESSED) {
+    unsigned long now = millis();
+    if (aPending &amp;&amp; (now - aPendingMs) &lt;= A_DOUBLE_WINDOW_MS) {
+      aPending = false;
+      togglePage();
+    } else {
+      aPending = true;
+      aPendingMs = now;
+    }
+  }
+}
+
+void handlePendingA() {
+  if (aPending &amp;&amp; (millis() - aPendingMs) &gt; A_DOUBLE_WINDOW_MS) {
+    aPending = false;
+    if (!calibrating) executeNormalKeyA();
+  }
+}
+
+void parseCommand(String s) {
+  s.trim();
+  s.toLowerCase();
+  if (s.startsWith("kp="))      KP = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("ki=")) KI = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("kd=")) KD = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("ramp=")) RAMP_RPM_PER_SEC = constrain(s.substring(5).toFloat(), 10.0f, 1000.0f);
+  else if (s == "defaults") { KP = DEF_KP; KI = DEF_KI; KD = DEF_KD; }
+  else return;
+  integralTerm = constrain(integralTerm, 0.0f, OUT_MAX);
+  storeK();
+  Serial.printf("OK -&gt; Kp=%.3f Ki=%.3f Kd=%.3f Ramp=%.0f\n", KP, KI, KD, RAMP_RPM_PER_SEC);
+}
+
+void handleSerial() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (serialBuf.length() &gt; 0) parseCommand(serialBuf);
+      serialBuf = "";
+    } else if (serialBuf.length() &lt; 24) {
+      serialBuf += c;
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  Wire.begin(21, 22);
+  Wire.setClock(100000);
+
+  uint8_t lcdAddr = 0x27;
+  const uint8_t candidates[2] = {0x27, 0x3F};
+  for (int i = 0; i &lt; 2; i++) {
+    Wire.beginTransmission(candidates[i]);
+    if (Wire.endTransmission() == 0) { lcdAddr = candidates[i]; break; }
+  }
+  lcd = new LiquidCrystal_I2C(lcdAddr, 20, 4);
+  lcd-&gt;init();
+  lcd-&gt;backlight();
+  delay(100);
+  lcdClear();
+  delay(50);
+
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+
+  PWM_ATTACH();
+  PWM_WRITE(0);
+
+  pinMode(ENC_A, INPUT);
+  attachInterrupt(digitalPinToInterrupt(ENC_A), isrA, CHANGE);
+
+  keypad.addEventListener(keypadEvent);
+  loadK();
+  drawAll();
+  lastCtrlUs = micros();
+}
+
+void loop() {
+  unsigned long nowMs = millis();
+
+  if (isReversing &amp;&amp; (nowMs - reverseStartTime &gt;= 2000)) {
+    isReversing = false;
+    applyDirection();
+    resetPID();
+  }
+
+  char key = keypad.getKey();
+  if (key &amp;&amp; calibrating &amp;&amp; key != 'B') key = 0;
+  if (key &amp;&amp; displayPage == 1) { handleKeyPage2(key); key = 0; }
+
+  if (key) {
+    if (key &gt;= '0' &amp;&amp; key &lt;= '9') {
+      if (inputString.length() &lt; 3) inputString += key;
+    }
+    else if (key == 'B') {
+      calibrating = false; calMode = 0; calPhase = 0;
+      motorRunning = false; isReversing = false;
+      targetRPM = 0; inputString = ""; displayPage = 0;
+      motorOff(); lcdClear(); drawAll();
+    }
+    else if (key == 'C') startMinCalibration();
+    else if (key == 'D') startMaxCalibration();
+    else if (key == '*') {
+      if (motorDirection != false) { motorDirection = false; if (motorRunning) startReverseWait(); }
+    }
+    else if (key == '#') {
+      if (motorDirection != true) { motorDirection = true; if (motorRunning) startReverseWait(); }
+    }
+    drawLine(0);
+    drawLine(1);
+  }
+
+  handlePendingA();
+  controlTick();
+
+  if (nowMs - lastLcdTime &gt;= 80) {
+    lastLcdTime = nowMs;
+    drawLine(lcdRow);
+    lcdRow = (lcdRow + 1) % 4;
+  }
+
+  handleSerial();
+  if (nowMs - lastSerialTime &gt;= 200) {
+    lastSerialTime = nowMs;
+    Serial.printf("Target=%.1f Actual=%.2f Err=%+.2f PWM=%d | Kp=%.2f Ki=%.2f Kd=%.2f\n",
+                  targetRPM, currentRPM, (targetRPM - currentRPM),
+                  (int)(currentPWM + 0.5f), KP, KI, KD);
+  }
+}</pre>
+  </section>
+
+  <footer>
+    التقرير الموحّد النهائي لمشروع ESP32 DC Motor PID · يعمل Offline بالكامل · جاهز للعرض أو الطباعة (Ctrl + P)
+  </footer>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('themeToggle');
+  var toast = document.getElementById('toast');
+  var timer;
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(timer);
+    timer = setTimeout(function () { toast.classList.remove('show'); }, 1500);
+  }
+
+  // Theme toggle
+  function syncTheme() {
+    var dark = root.getAttribute('data-theme') !== 'light';
+    themeBtn.textContent = dark ? '☀️ فاتح' : '🌙 داكن';
+  }
+  syncTheme();
+  themeBtn.addEventListener('click', function () {
+    root.setAttribute('data-theme', root.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+    syncTheme();
+  });
+
+  // Search & Filter wiring table
+  var search = document.getElementById('search');
+  var btns = document.querySelectorAll('.filter-btn');
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#wiringTable tbody tr'));
+  var activeCat = 'all';
+
+  function applyFilter() {
+    var q = search.value.trim().toLowerCase();
+    var grp = null, hasVis = false;
+    function closeGrp() { if (grp) grp.style.display = hasVis ? '' : 'none'; }
+    rows.forEach(function (r) {
+      if (r.classList.contains('group-row')) { closeGrp(); grp = r; hasVis = false; return; }
+      var okCat = activeCat === 'all' || r.dataset.cat === activeCat;
+      var okTxt = !q || r.textContent.toLowerCase().indexOf(q) !== -1;
+      var show = okCat && okTxt;
+      r.style.display = show ? '' : 'none';
+      if (show) hasVis = true;
+    });
+    closeGrp();
+  }
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      btns.forEach(function (x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      activeCat = b.dataset.filter;
+      applyFilter();
+    });
+  });
+  search.addEventListener('input', applyFilter);
+
+  // Copyables
+  function copyText(txt) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(txt);
+    }
+    var ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+  document.querySelectorAll('.copyable').forEach(function (el) {
+    el.title = 'اضغط للنسخ';
+    el.addEventListener('click', function () {
+      var t = el.textContent.trim();
+      copyText(t).then(function () { showToast('تم النسخ: ' + t); });
+    });
+  });
+
+  // Code buttons
+  var codeEl = document.getElementById('fullCode');
+  document.getElementById('copyCodeBtn').addEventListener('click', function () {
+    copyText(codeEl.textContent).then(function () { showToast('تم نسخ الكود بالكامل!'); });
+  });
+  document.getElementById('toggleCodeBtn').addEventListener('click', function () {
+    codeEl.style.display = (codeEl.style.display === 'none') ? '' : 'none';
+  });
+
+  // Scroll spy
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll('#nav a'));
+  var secs = navLinks.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+  window.addEventListener('scroll', function () {
+    var pos = window.scrollY + 120, idx = 0;
+    secs.forEach(function (s, i) { if (s && s.offsetTop <= pos) idx = i; });
+    navLinks.forEach(function (a, i) { a.classList.toggle('active', i === idx); });
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

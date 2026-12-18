@@ -1,0 +1,659 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Keypad.h>
+#include <Preferences.h>
+
+LiquidCrystal_I2C *lcd = nullptr;
+
+char lcdShadow[4][21];
+
+void lcdClear() {
+  lcd->clear();
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 20; c++) lcdShadow[r][c] = ' ';
+    lcdShadow[r][20] = 0;
+  }
+}
+
+const int ENB = 4;
+const int IN3 = 17;
+const int IN4 = 16;
+
+const int   PWM_FREQ  = 5000;
+const int   PWM_RES   = 12;
+const float PWM_STEPS = 4095.0;
+
+const float OUT_MAX = 255.0;
+const float MIN_PWM = 45.0;
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  #define PWM_ATTACH()    ledcAttach(ENB, PWM_FREQ, PWM_RES)
+  #define PWM_WRITE(duty) ledcWrite(ENB, duty)
+#else
+  #define PWM_ATTACH()    do { ledcSetup(0, PWM_FREQ, PWM_RES); ledcAttachPin(ENB, 0); } while (0)
+  #define PWM_WRITE(duty) ledcWrite(0, duty)
+#endif
+
+const int ENC_A = 34;
+const float PULSES_PER_REV = 468.6;
+const uint32_t MIN_EDGE_US = 30;
+
+volatile uint32_t edgeCount  = 0;
+volatile uint32_t lastEdgeUs = 0;
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+
+void IRAM_ATTR isrA() {
+  uint32_t n = micros();
+  if (n - lastEdgeUs >= MIN_EDGE_US) { edgeCount++; lastEdgeUs = n; }
+}
+
+float maxRPM = 0.0;
+bool  maxKnown = false;
+float minRPM = 0.0;
+bool  minKnown = false;
+
+float RAMP_RPM_PER_SEC = 100.0;
+
+const float DEF_KP = 0.4, DEF_KI = 3.0, DEF_KD = 0.0;
+float KP = DEF_KP;
+float KI = DEF_KI;
+float KD = DEF_KD;
+
+const float RPM_ALPHA = 0.5;
+const uint32_t CTRL_PERIOD_US = 100000UL;
+
+float currentRPM  = 0.0;
+float measuredRPM = 0.0;
+float prevRPM     = 0.0;
+float rampTarget  = 0.0;
+float integralTerm = 0.0;
+float currentPWM  = 0.0;
+int   satCounter  = 0;
+bool  saturated   = false;
+uint32_t lastCtrlUs = 0;
+
+uint32_t prevEdgeUs   = 0;
+bool     havePrevEdge = false;
+uint32_t winPulses    = 0;
+
+bool  calibrating = false;
+int   calMode = 0;
+unsigned long calStart = 0;
+float calSum = 0;
+int   calCount = 0;
+const unsigned long CAL_MEASURE_FROM_MS = 3000;
+const unsigned long CAL_TOTAL_MS = 4000;
+
+int   calPhase = 0;
+int   calPWM = 0;
+int   movingCount = 0;
+int   stoppedCount = 0;
+float minSeen = 9999.0;
+
+const byte ROWS = 4;
+const byte COLS = 4;
+char keys[ROWS][COLS] = {
+  {'1','2','3','A'},
+  {'4','5','6','B'},
+  {'7','8','9','C'},
+  {'*','0','#','D'}
+};
+byte rowPins[ROWS] = {13, 14, 27, 26};
+byte colPins[COLS] = {25, 32, 33, 23};
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+
+String inputString = "";
+
+int    kSel = 0;
+String kInput = "";
+float targetRPM = 0.0;
+bool motorRunning = false;
+bool motorDirection = true;
+bool isReversing = false;
+unsigned long reverseStartTime = 0;
+
+int displayPage = 0;
+bool aPending = false;
+unsigned long aPendingMs = 0;
+const unsigned long A_DOUBLE_WINDOW_MS = 400;
+
+unsigned long lastLcdTime = 0;
+unsigned long lastSerialTime = 0;
+int lcdRow = 0;
+String serialBuf = "";
+
+void setPWM(float out255) {
+  if (out255 < 0) out255 = 0;
+  if (out255 > OUT_MAX) out255 = OUT_MAX;
+  currentPWM = out255;
+  uint32_t duty = (uint32_t)(out255 * PWM_STEPS / OUT_MAX + 0.5f);
+  PWM_WRITE(duty);
+}
+
+void applyDirection() {
+  digitalWrite(IN3, motorDirection ? HIGH : LOW);
+  digitalWrite(IN4, motorDirection ? LOW : HIGH);
+}
+
+void resetPID() {
+  integralTerm = 0;
+  rampTarget = 0;
+  saturated = false;
+  satCounter = 0;
+}
+
+void motorOff() {
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  setPWM(0);
+  resetPID();
+}
+
+void drawLine(int row) {
+  char tmp[40];
+  char buf[40];
+
+  if (displayPage == 0) {
+    switch (row) {
+      case 0: {
+        const char* st = calibrating ? "CAL" : (motorRunning ? (isReversing ? "WAIT" : "RUN") : "STOP");
+        snprintf(tmp, sizeof(tmp), "St:%-4s  Dir:%c %-4s",
+                 st, motorDirection ? 'F' : 'B', saturated ? "MAX!" : "");
+        break;
+      }
+      case 1:
+        if (inputString.length() > 0)
+          snprintf(tmp, sizeof(tmp), "Input : %s_", inputString.c_str());
+        else
+          snprintf(tmp, sizeof(tmp), "Target:%3d  Min:%3d", (int)targetRPM, (int)(minRPM + 0.5));
+        break;
+      case 2:
+        snprintf(tmp, sizeof(tmp), "PWM:%5.1f  Max:%3d", currentPWM, (int)maxRPM);
+        break;
+      default:
+        snprintf(tmp, sizeof(tmp), "Actual:%6.1f RPM", currentRPM);
+        break;
+    }
+  } else {
+    float errDisplay = (motorRunning && !isReversing) ? (targetRPM - currentRPM) : 0.0;
+    switch (row) {
+      case 0:
+        snprintf(tmp, sizeof(tmp), "Error:%+7.2f RPM", errDisplay);
+        break;
+      case 1:
+      case 2:
+      default: {
+        int i = row - 1;
+        const char* nm[3] = {"Kp", "Ki", "Kd"};
+        float val[3] = {KP, KI, KD};
+        char vb[12];
+        if (kSel == i && kInput.length() > 0) snprintf(vb, sizeof(vb), "%s_", kInput.c_str());
+        else                                  snprintf(vb, sizeof(vb), "%.2f", val[i]);
+        char mk = (kSel == i) ? '>' : ' ';
+        if (row == 1)      snprintf(tmp, sizeof(tmp), "%c%s:%-6s Tgt:%3d", mk, nm[i], vb, (int)targetRPM);
+        else if (row == 2) snprintf(tmp, sizeof(tmp), "%c%s:%-6s Act:%.1f", mk, nm[i], vb, currentRPM);
+        else               snprintf(tmp, sizeof(tmp), "%c%s:%-6s PWM:%3d", mk, nm[i], vb, (int)(currentPWM + 0.5f));
+        break;
+      }
+    }
+  }
+
+  snprintf(buf, sizeof(buf), "%-20.20s", tmp);
+
+  int first = -1, last = -1;
+  for (int c = 0; c < 20; c++) {
+    if (buf[c] != lcdShadow[row][c]) {
+      if (first < 0) first = c;
+      last = c;
+    }
+  }
+  if (first < 0) return;
+
+  lcd->setCursor(first, row);
+  for (int c = first; c <= last; c++) {
+    lcd->write((uint8_t)buf[c]);
+    lcdShadow[row][c] = buf[c];
+  }
+}
+
+void drawAll() {
+  for (int r = 0; r < 4; r++) drawLine(r);
+}
+
+void startMinCalibration() {
+  if (isReversing) return;
+  motorRunning = false;
+  targetRPM = 0;
+  inputString = "";
+  resetPID();
+  calPhase = 1;
+  calPWM = 0;
+  movingCount = 0;
+  stoppedCount = 0;
+  minSeen = 9999.0;
+  calMode = 1;
+  calibrating = true;
+  displayPage = 0;
+}
+
+void startMaxCalibration() {
+  if (isReversing) return;
+  motorRunning = false;
+  targetRPM = 0;
+  inputString = "";
+  resetPID();
+  calSum = 0;
+  calCount = 0;
+  calStart = millis();
+  calMode = 2;
+  calibrating = true;
+  displayPage = 0;
+}
+
+void runControl(float dt) {
+
+  if (calibrating) {
+    applyDirection();
+
+    if (calMode == 1) {
+      if (calPhase == 1) {
+        calPWM += 2;
+        if (calPWM > 255) calPWM = 255;
+        setPWM(calPWM);
+
+        if (currentRPM > 3.0) movingCount++;
+        else movingCount = 0;
+
+        if (movingCount >= 3) {
+          calPhase = 2;
+          stoppedCount = 0;
+          minSeen = 9999.0;
+        } else if (calPWM >= 255) {
+          calPhase = 2;
+          stoppedCount = 0;
+        }
+        return;
+      }
+
+      if (calPhase == 2) {
+        calPWM -= 1;
+        if (calPWM < 0) calPWM = 0;
+        setPWM(calPWM);
+
+        if (winPulses > 0) {
+          stoppedCount = 0;
+          if (currentRPM >= 1.0 && currentRPM < minSeen) minSeen = currentRPM;
+        } else {
+          stoppedCount++;
+        }
+
+        if (stoppedCount >= 4 || calPWM <= 0) {
+          if (minSeen < 9999.0) {
+            minRPM = minSeen;
+            minKnown = true;
+          }
+          calibrating = false;
+          calMode = 0;
+          motorRunning = false;
+          targetRPM = 0;
+          motorOff();
+        }
+        return;
+      }
+    }
+
+    if (calMode == 2) {
+      setPWM(OUT_MAX);
+
+      unsigned long el = millis() - calStart;
+      if (el >= CAL_MEASURE_FROM_MS) {
+        calSum += currentRPM;
+        calCount++;
+      }
+      if (el >= CAL_TOTAL_MS) {
+        calibrating = false;
+        calMode = 0;
+        if (calCount > 0) {
+          float m = calSum / calCount;
+          if (m > 20) {
+            maxRPM = m;
+            maxKnown = true;
+          }
+        }
+        motorRunning = false;
+        targetRPM = 0;
+        motorOff();
+      }
+      return;
+    }
+    return;
+  }
+
+  if (motorRunning && !isReversing && targetRPM > 0) {
+
+    float step = RAMP_RPM_PER_SEC * dt;
+    if (rampTarget < targetRPM)      rampTarget = min(rampTarget + step, targetRPM);
+    else if (rampTarget > targetRPM) rampTarget = max(rampTarget - step, targetRPM);
+
+    float err = rampTarget - currentRPM;
+
+    float P = KP * err;
+
+    float dRPM = (currentRPM - prevRPM) / dt;
+    float D = -KD * dRPM;
+
+    float iNew  = integralTerm + KI * err * dt;
+    float unsat = P + iNew + D;
+    bool blockHigh = (unsat > OUT_MAX && err > 0);
+    bool blockLow  = (unsat < MIN_PWM && err < 0);
+    if (!blockHigh && !blockLow) integralTerm = iNew;
+    if (integralTerm < 0) integralTerm = 0;
+    if (integralTerm > OUT_MAX) integralTerm = OUT_MAX;
+
+    float out = P + integralTerm + D;
+    if (out < MIN_PWM) out = MIN_PWM;
+    if (out > OUT_MAX) out = OUT_MAX;
+    setPWM(out);
+
+    float realErr = targetRPM - currentRPM;
+    if (out >= OUT_MAX - 0.5f && realErr > 10.0f) {
+      if (satCounter < 100) satCounter++;
+    } else {
+      satCounter = 0;
+    }
+    saturated = (satCounter >= 10);
+  } else {
+    setPWM(0);
+    resetPID();
+  }
+}
+
+void controlTick() {
+  uint32_t nowUs = micros();
+  uint32_t elapsed = nowUs - lastCtrlUs;
+  if (elapsed < CTRL_PERIOD_US) return;
+  float dt = elapsed / 1000000.0f;
+  lastCtrlUs = nowUs;
+
+  uint32_t cnt, tLast;
+  portENTER_CRITICAL(&mux);
+  cnt = edgeCount;
+  tLast = lastEdgeUs;
+  edgeCount = 0;
+  portEXIT_CRITICAL(&mux);
+  winPulses = cnt;
+
+  float raw = measuredRPM;
+  if (cnt > 0) {
+    if (havePrevEdge) {
+      uint32_t span = tLast - prevEdgeUs;
+      if (span > 0) raw = ((float)cnt / PULSES_PER_REV) * 60000000.0f / (float)span;
+    }
+    prevEdgeUs = tLast;
+    havePrevEdge = true;
+  } else if (havePrevEdge) {
+    int32_t since = (int32_t)(micros() - prevEdgeUs);
+    if (since < 1) since = 1;
+    float upper = 60000000.0f / (PULSES_PER_REV * (float)since);
+    if (upper < 0.3f) { raw = 0; havePrevEdge = false; }
+    else if (upper < raw) raw = upper;
+  } else {
+    raw = 0;
+  }
+  measuredRPM = raw;
+
+  currentRPM = RPM_ALPHA * raw + (1.0f - RPM_ALPHA) * currentRPM;
+  if (currentRPM < 0.3f) currentRPM = 0;
+
+  runControl(dt);
+  prevRPM = currentRPM;
+}
+
+void startReverseWait() {
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+  setPWM(0);
+  resetPID();
+  isReversing = true;
+  reverseStartTime = millis();
+}
+
+void executeNormalKeyA() {
+  if (inputString.length() > 0) {
+    targetRPM = inputString.toFloat();
+
+    if (minKnown && targetRPM < minRPM) targetRPM = minRPM;
+    if (maxKnown && targetRPM > maxRPM) targetRPM = maxRPM;
+    if (targetRPM < 0) targetRPM = 0;
+
+    inputString = "";
+  }
+  if (!motorRunning) {
+    integralTerm = 0;
+    rampTarget = currentRPM;
+  }
+  motorRunning = true;
+  if (!isReversing) applyDirection();
+}
+
+Preferences prefs;
+
+void loadK() {
+  prefs.begin("pid", true);
+  KP = prefs.getFloat("kp", KP);
+  KI = prefs.getFloat("ki", KI);
+  KD = prefs.getFloat("kd", KD);
+  prefs.end();
+}
+
+void storeK() {
+  prefs.begin("pid", false);
+  prefs.putFloat("kp", KP);
+  prefs.putFloat("ki", KI);
+  prefs.putFloat("kd", KD);
+  prefs.end();
+}
+
+void saveK(int which) {
+  if (kInput.length() > 0 && kInput != ".") {
+    float v = kInput.toFloat();
+    if (which == 0)      KP = constrain(v, 0.0f, 10.0f);
+    else if (which == 1) KI = constrain(v, 0.0f, 20.0f);
+    else                 KD = constrain(v, 0.0f, 2.0f);
+    storeK();
+  }
+  kInput = "";
+  kSel = (which + 1) % 3;
+}
+
+void handleKeyPage2(char key) {
+  if (key >= '0' && key <= '9') {
+    if (kInput.length() < 5) kInput += key;
+  }
+  else if (key == '#') {
+    if (kInput.indexOf('.') < 0 && kInput.length() < 4) {
+      if (kInput.length() == 0) kInput = "0";
+      kInput += '.';
+    }
+  }
+  else if (key == '*') {
+    kSel = (kSel + 1) % 3;
+    kInput = "";
+  }
+  else if (key == 'B') saveK(0);
+  else if (key == 'C') saveK(1);
+  else if (key == 'D') saveK(2);
+  drawAll();
+}
+
+void togglePage() {
+  displayPage = (displayPage == 0) ? 1 : 0;
+  inputString = "";
+  kInput = "";
+  kSel = 0;
+  lcdClear();
+  drawAll();
+}
+
+void keypadEvent(KeypadEvent k) {
+  if (k != 'A' || calibrating) return;
+
+  if (keypad.getState() == PRESSED) {
+    unsigned long now = millis();
+    if (aPending && (now - aPendingMs) <= A_DOUBLE_WINDOW_MS) {
+      aPending = false;
+      togglePage();
+    } else {
+      aPending = true;
+      aPendingMs = now;
+    }
+  }
+}
+
+void handlePendingA() {
+  if (aPending && (millis() - aPendingMs) > A_DOUBLE_WINDOW_MS) {
+    aPending = false;
+    if (!calibrating) executeNormalKeyA();
+  }
+}
+
+void parseCommand(String s) {
+  s.trim();
+  s.toLowerCase();
+  if (s.startsWith("kp="))      KP = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("ki=")) KI = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("kd=")) KD = max(0.0f, s.substring(3).toFloat());
+  else if (s.startsWith("ramp=")) RAMP_RPM_PER_SEC = constrain(s.substring(5).toFloat(), 10.0f, 1000.0f);
+  else if (s == "defaults") { KP = DEF_KP; KI = DEF_KI; KD = DEF_KD; }
+  else return;
+  integralTerm = constrain(integralTerm, 0.0f, OUT_MAX);
+  storeK();
+  Serial.printf("OK -> Kp=%.3f Ki=%.3f Kd=%.3f Ramp=%.0f\n", KP, KI, KD, RAMP_RPM_PER_SEC);
+}
+
+void handleSerial() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (serialBuf.length() > 0) parseCommand(serialBuf);
+      serialBuf = "";
+    } else if (serialBuf.length() < 24) {
+      serialBuf += c;
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  Wire.begin(21, 22);
+  Wire.setClock(100000);
+
+  uint8_t lcdAddr = 0x27;
+  const uint8_t candidates[2] = {0x27, 0x3F};
+  for (int i = 0; i < 2; i++) {
+    Wire.beginTransmission(candidates[i]);
+    if (Wire.endTransmission() == 0) { lcdAddr = candidates[i]; break; }
+  }
+  lcd = new LiquidCrystal_I2C(lcdAddr, 20, 4);
+  lcd->init();
+  lcd->backlight();
+  delay(100);
+  lcdClear();
+  delay(50);
+
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+
+  PWM_ATTACH();
+  PWM_WRITE(0);
+
+  pinMode(ENC_A, INPUT);
+  attachInterrupt(digitalPinToInterrupt(ENC_A), isrA, CHANGE);
+
+  keypad.addEventListener(keypadEvent);
+
+  loadK();
+
+  drawAll();
+  lastCtrlUs = micros();
+}
+
+void loop() {
+  unsigned long nowMs = millis();
+
+  if (isReversing && (nowMs - reverseStartTime >= 2000)) {
+    isReversing = false;
+    applyDirection();
+    resetPID();
+  }
+
+  char key = keypad.getKey();
+
+  if (key && calibrating && key != 'B') key = 0;
+
+  if (key && displayPage == 1) {
+    handleKeyPage2(key);
+    key = 0;
+  }
+
+  if (key) {
+    if (key >= '0' && key <= '9') {
+      if (inputString.length() < 3) inputString += key;
+    }
+    else if (key == 'B') {
+      calibrating = false;
+      calMode = 0;
+      calPhase = 0;
+      motorRunning = false;
+      isReversing = false;
+      targetRPM = 0;
+      inputString = "";
+      displayPage = 0;
+      motorOff();
+      lcdClear();
+      drawAll();
+    }
+    else if (key == 'C') {
+      startMinCalibration();
+    }
+    else if (key == 'D') {
+      startMaxCalibration();
+    }
+    else if (key == '*') {
+      if (motorDirection != false) {
+        motorDirection = false;
+        if (motorRunning) startReverseWait();
+      }
+    }
+    else if (key == '#') {
+      if (motorDirection != true) {
+        motorDirection = true;
+        if (motorRunning) startReverseWait();
+      }
+    }
+    drawLine(0);
+    drawLine(1);
+  }
+
+  handlePendingA();
+
+  controlTick();
+
+  if (nowMs - lastLcdTime >= 80) {
+    lastLcdTime = nowMs;
+    drawLine(lcdRow);
+    lcdRow = (lcdRow + 1) % 4;
+  }
+
+  handleSerial();
+  if (nowMs - lastSerialTime >= 200) {
+    lastSerialTime = nowMs;
+    Serial.printf("Target=%.1f Actual=%.2f Err=%+.2f PWM=%d | Kp=%.2f Ki=%.2f Kd=%.2f\n",
+                  targetRPM, currentRPM, (targetRPM - currentRPM),
+                  (int)(currentPWM + 0.5f), KP, KI, KD);
+  }
+}
